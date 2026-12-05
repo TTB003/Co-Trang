@@ -5,6 +5,7 @@
 'use strict';
 
 import { api } from '../api.js';
+import { docExcel, xuatExcel } from '../excel.js';
 import { anhSanPham } from '../hinh-san-pham.js';
 import { coQuyen, danhSach } from '../store.js';
 import { ngay, so, tien } from '../format.js';
@@ -112,6 +113,48 @@ export const manHinh = {
     };
 
     const thanhCongCu = el('div', { lop: 'thanh-cong-cu' });
+    const inputExcelSanPham = document.createElement('input');
+    inputExcelSanPham.type = 'file';
+    inputExcelSanPham.accept = '.xlsx';
+    inputExcelSanPham.hidden = true;
+    inputExcelSanPham.style.display = 'none';
+    inputExcelSanPham.addEventListener('change', async () => {
+      const file = inputExcelSanPham.files?.[0];
+      inputExcelSanPham.value = '';
+      if (!file) return;
+      try {
+        const cacDong = await docExcel(file, [
+          { khoa: 'maLoai', tieuDe: 'Mã loại', chuyen: (value) => Number(value) },
+          { khoa: 'tenSP', tieuDe: 'Tên sản phẩm' },
+          { khoa: 'moTa', tieuDe: 'Mô tả', batBuoc: false },
+          { khoa: 'gia', tieuDe: 'Giá bán', chuyen: (value) => Number(value) },
+        ]);
+        if (cacDong.some(({ duLieu }) => !Number.isInteger(duLieu.maLoai) || duLieu.maLoai < 1 || !Number.isFinite(duLieu.gia) || duLieu.gia < 0)) {
+          throw new Error('Mã loại phải là số nguyên dương, giá bán phải là số không âm.');
+        }
+        const dongY = await xacNhan({
+          tieuDe: 'Xác nhận nhập sản phẩm',
+          noiDung: `Tệp có ${cacDong.length} dòng hợp lệ. Sản phẩm mới sẽ bắt đầu với tồn kho 0; hãy lập phiếu nhập để ghi nhận hàng và giá vốn. Tiếp tục?`,
+          nhanDongY: `Nhập ${cacDong.length} sản phẩm`,
+        });
+        if (!dongY) return;
+        const loiDong = [];
+        let soThanhCong = 0;
+        for (const muc of cacDong) {
+          try {
+            await api.post('/api/sanpham', { ...muc.duLieu, soLuong: 0, trangThai: 'Đang bán' });
+            soThanhCong += 1;
+          } catch (loi) {
+            loiDong.push(`Dòng ${muc.dong}: ${loi.message}`);
+          }
+        }
+        await veNoiDung();
+        thanhCong('Đã xử lý nhập Excel', `${soThanhCong} thành công, ${loiDong.length} lỗi.`);
+        if (loiDong.length) canhBao('Một số dòng chưa nhập được', loiDong.slice(0, 5).join('\n'));
+      } catch (loi) {
+        baoLoiApi(loi, 'Không đọc được tệp Excel');
+      }
+    });
     const vungNoiDung = el('div', {});
     const vungThongKe = el('div', { lop: 'luoi-thong-ke', thuocTinh: { style: 'margin-bottom:16px' } });
 
@@ -177,13 +220,17 @@ export const manHinh = {
       ]);
 
       const gium = el('div', { lop: 'than' }, [
-        el('h3', { vanBan: ban.tenSP }),
-        el('div', { lop: 'danh-muc', vanBan: ban.tenLoai }),
-        el('div', { lop: 'gia' }, [
-          el('span', { vanBan: tien(ban.giaSauGiam) }),
-          ban.coKhuyenMai
-            ? el('span', { lop: 'gia-goc', vanBan: tien(ban.gia) })
-            : null,
+        el('div', { lop: 'thong-tin-san-pham' }, [
+          el('div', { lop: 'ten-va-loai-san-pham' }, [
+            el('h3', { vanBan: ban.tenSP }),
+            el('div', { lop: 'danh-muc', vanBan: ban.tenLoai }),
+          ]),
+          el('div', { lop: 'gia' }, [
+            el('span', { vanBan: tien(ban.giaSauGiam) }),
+            ban.coKhuyenMai
+              ? el('span', { lop: 'gia-goc', vanBan: tien(ban.gia) })
+              : null,
+          ]),
         ]),
         chanThe,
         el('div', { lop: 'nhom-nut', thuocTinh: { style: 'margin-top:10px' } }, [
@@ -194,7 +241,10 @@ export const manHinh = {
             nghe: () => moChiTiet(ban),
           }),
           ...(coQuyenQuanLy
-            ? [nut({ nhan: 'Sửa', bieuTuong: 'sua', nho: true, nghe: () => moBieuMau('sua', ban) })]
+            ? [
+                nut({ nhan: 'Sửa', bieuTuong: 'sua', nho: true, nghe: () => moBieuMau('sua', ban) }),
+                ...(!Number(ban.coPhatSinhGiaoDich) ? [nut({ nhan: 'Xóa', bieuTuong: 'xoa', nho: true, nguyHiem: true, nghe: () => xoaSanPham(ban) })] : []),
+              ]
             : []),
         ]),
       ]);
@@ -251,13 +301,13 @@ export const manHinh = {
                       nghe: () => moChiTiet(ban),
                     }),
                     ...(coQuyenQuanLy
-                      ? [nut({ nhan: 'Sửa', bieuTuong: 'sua', nho: true, nghe: () => moBieuMau('sua', ban) }), nut({
+                      ? [nut({ nhan: 'Sửa', bieuTuong: 'sua', nho: true, nghe: () => moBieuMau('sua', ban) }), ...(!Number(ban.coPhatSinhGiaoDich) ? [nut({
                       nhan: 'Xóa',
                       bieuTuong: 'xoa',
                       nho: true,
                       nguyHiem: true,
                       nghe: () => xoaSanPham(ban),
-                    })]
+                    })] : [])]
                       : []),
                   ]),
               },
@@ -342,7 +392,7 @@ export const manHinh = {
             nhan: 'Giá bán (đồng)',
             loai: 'number',
             so: true,
-            batBuoc: true,
+            batBuoc: Boolean(ban),
             giaTri: ban?.gia ?? '',
             thuocTinh: { min: 0, step: 1000 },
           }),
@@ -352,14 +402,14 @@ export const manHinh = {
             loai: 'number',
             so: true,
             giaTri: ban?.soLuong ?? 0,
-            goiY: 'Tồn kho sẽ tự đổi trạng thái khi về 0.',
-            thuocTinh: { min: 0, step: 1 },
+            goiY: ban ? 'Chỉ được giảm tồn kho hiện tại; muốn tăng hàng hãy lập phiếu nhập.' : 'Hàng trong kho được cộng qua phiếu nhập.',
+            thuocTinh: { min: 0, step: 1, ...(ban ? { max: ban.soLuong } : { disabled: true }) },
           }),
           truong({
             ten: 'trangThai',
             nhan: 'Trạng thái',
             loai: 'select',
-            giaTri: ban?.trangThai ?? danhSach('trangThaiSanPham')[0] ?? 'Đang bán',
+            giaTri: ban?.trangThai ?? 'Hết hàng',
             tuyChon: { muc: danhSach('trangThaiSanPham') },
           }),
           el('div', { lop: 'truong rong' }, [
@@ -379,6 +429,46 @@ export const manHinh = {
         ]),
       ]);
 
+      const oLyDoGiamTon = cheDo === 'sua'
+        ? truong({
+            ten: 'lyDoGiamTon',
+            nhan: 'Lý do giảm tồn kho (bắt buộc nếu có giảm)',
+            loai: 'textarea',
+            rong: true,
+            goiY: 'Ví dụ: sản phẩm hư hỏng khi kiểm kê.',
+            thuocTinh: { maxlength: 255 },
+          })
+        : null;
+      const oSoLuongTon = bieuMau.querySelector('[name="soLuong"]');
+      const truongSoLuongTon = oSoLuongTon?.closest('.truong');
+      const truongTrangThai = bieuMau.querySelector('[name="trangThai"]')?.closest('.truong');
+      const truongGiaBan = bieuMau.querySelector('[name="gia"]')?.closest('.truong');
+      const loiGiaBan = el('small', { lop: 'loi-truong-so', thuocTinh: { role: 'alert', hidden: true } });
+      if (ban && Number(ban.giaBanToiThieu) > 0) {
+        truongGiaBan?.append(el('small', {
+          lop: 'loi-truong-so',
+          vanBan: `Giá bán tối thiểu của sản phẩm này là ${tien(ban.giaBanToiThieu)} (giá nhập gần nhất + 10.000đ).`,
+        }));
+      }
+      truongGiaBan?.append(loiGiaBan);
+      if (oLyDoGiamTon && truongSoLuongTon) {
+        oLyDoGiamTon.hidden = true;
+        truongTrangThai?.insertAdjacentElement('afterend', oLyDoGiamTon);
+        const capNhatLyDo = () => {
+          oLyDoGiamTon.hidden = Number(oSoLuongTon.value) >= Number(ban.soLuong);
+        };
+        oSoLuongTon.addEventListener('input', capNhatLyDo);
+        capNhatLyDo();
+      }
+      if (cheDo === 'sua') {
+        bieuMau.querySelector('.luoi-truong')?.append(
+          el('p', {
+            lop: 'goi-y rong',
+            vanBan: 'Giá bán tối thiểu theo phiếu nhập gần nhất là giá nhập + 10.000đ. Bạn có thể tăng cao hơn; nếu cần đổi mức cộng tối thiểu này, hãy báo quản trị viên để điều chỉnh quy định chung.',
+          })
+        );
+      }
+
       const nutLuu = nut({
         nhan: cheDo === 'tao' ? 'Thêm sản phẩm' : 'Lưu thay đổi',
         bieuTuong: 'tick',
@@ -394,6 +484,22 @@ export const manHinh = {
         rong: true,
       });
 
+      const oGiaBan = bieuMau.querySelector('[name="gia"]');
+      oGiaBan.type = 'text';
+      oGiaBan.inputMode = 'numeric';
+      oGiaBan.value = String(oGiaBan.value ?? '').replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+      oGiaBan.addEventListener('input', () => {
+        const chuSo = oGiaBan.value.replace(/\D/g, '');
+        oGiaBan.value = chuSo.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        const giaNhap = Number(String(oGiaBan.value).replace(/\./g, '')) || 0;
+        const giaToiThieu = Number(ban?.giaBanToiThieu ?? 0);
+        const giaCu = Number(ban?.gia ?? 0);
+        const khongHopLe = giaToiThieu > 0 && giaNhap < giaToiThieu && giaNhap !== giaCu;
+        loiGiaBan.textContent = khongHopLe ? `Giá bán phải từ ${tien(giaToiThieu)} trở lên.` : '';
+        loiGiaBan.hidden = !khongHopLe;
+        oGiaBan.setAttribute('aria-invalid', String(khongHopLe));
+      });
+
       /** Gửi dữ liệu sản phẩm lên máy chủ. */
       async function gui() {
         const duLieu = docBieuMau(bieuMau);
@@ -405,13 +511,33 @@ export const manHinh = {
           canhBao('Thiếu thông tin', 'Vui lòng chọn loại sản phẩm.');
           return;
         }
+        const soLuongMoi = Number(duLieu.soLuong) || 0;
+        if (cheDo === 'sua' && soLuongMoi > Number(ban.soLuong)) {
+          canhBao('Số lượng không hợp lệ', 'Không thể tăng tồn kho ở mục sản phẩm. Hãy nhập hàng qua phiếu nhập.');
+          return;
+        }
+        const lyDoGiamTon = oLyDoGiamTon?.querySelector('textarea').value.trim() ?? '';
+        if (cheDo === 'sua' && soLuongMoi < Number(ban.soLuong) && !lyDoGiamTon) {
+          canhBao('Thiếu lý do', 'Vui lòng ghi rõ lý do khi giảm số lượng tồn kho.');
+          return;
+        }
         const duLieuSo = {
           ...duLieu,
           maLoai: Number(duLieu.maLoai),
-          gia: Number(duLieu.gia) || 0,
-          soLuong: Number(duLieu.soLuong) || 0,
+          gia: Number(String(duLieu.gia ?? '').replace(/\./g, '')) || 0,
+          soLuong: soLuongMoi,
+          lyDoGiamTon,
           hinhAnh,
         };
+        const giaToiThieu = Number(ban?.giaBanToiThieu ?? 0);
+        const giaMoi = duLieuSo.gia;
+        if (cheDo === 'sua' && giaToiThieu > 0 && giaMoi < giaToiThieu && giaMoi !== Number(ban.gia)) {
+          loiGiaBan.textContent = `Giá bán phải từ ${tien(giaToiThieu)} trở lên.`;
+          loiGiaBan.hidden = false;
+          oGiaBan.setAttribute('aria-invalid', 'true');
+          oGiaBan.focus();
+          return;
+        }
 
         dangXuLy(nutLuu, true);
         try {
@@ -502,7 +628,7 @@ export const manHinh = {
                 cot: [
                   { tieuDe: 'Mã', lop: 'so', truong: 'maKM' },
                   { tieuDe: 'Chương trình', truong: 'tenKM' },
-                  { tieuDe: 'Giảm', lop: 'so', lay: (dong) => tien(dong.giaTriGiam) },
+                  { tieuDe: 'Giảm', lop: 'so', lay: (dong) => dong.loaiGiam === 'Phần trăm' ? `${dong.giaTriGiam}%` : tien(dong.giaTriGiam) },
                   { tieuDe: 'Bắt đầu', lop: 'so', lay: (dong) => ngay(dong.ngayBatDau) },
                   { tieuDe: 'Kết thúc', lop: 'so', lay: (dong) => ngay(dong.ngayKetThuc) },
                 ],
@@ -510,6 +636,23 @@ export const manHinh = {
               })
             : el('p', { lop: 'mo-chu', vanBan: 'Sản phẩm chưa tham gia chương trình khuyến mãi nào.' }),
         ]),
+        chiTiet.lichSuTonKho?.length
+          ? el('section', { thuocTinh: { style: 'margin-top:20px' } }, [
+              el('h3', { vanBan: 'Lịch sử giảm tồn kho', thuocTinh: { style: 'font-size:14px' } }),
+              bangPhu({
+                cot: [
+                  { tieuDe: 'Tồn kho cũ', lop: 'so', lay: (dong) => so(dong.soLuongCu) },
+                  { tieuDe: 'Tồn kho mới', lop: 'so', lay: (dong) => so(dong.soLuongMoi) },
+                  { tieuDe: 'Giá vốn/đv', lop: 'so', lay: (dong) => tien(dong.giaVonDonVi) },
+                  { tieuDe: 'Tiền lỗ', lop: 'so', lay: (dong) => tien(dong.tienTonThat) },
+                  { tieuDe: 'Lý do', truong: 'lyDo' },
+                  { tieuDe: 'Thời điểm', lop: 'so', lay: (dong) => new Date(dong.ngayTao).toLocaleString('vi-VN') },
+                  { tieuDe: 'Tài khoản', truong: 'tenDangNhap' },
+                ],
+                duLieu: chiTiet.lichSuTonKho,
+              }),
+            ])
+          : null,
       ]);
 
       const hop = hopThoai({
@@ -688,7 +831,52 @@ export const manHinh = {
     }
 
     thanhCongCu.append(
+      inputExcelSanPham,
       taoNutDoiKieuXem(),
+      nut({
+        nhan: 'Xuất Excel',
+        bieuTuong: 'tai-xuong',
+        lop: 'nut-trong nut-nho nut-xuat-du-lieu',
+        nghe: async function () {
+          const nutExcel = this;
+          dangXuLy(nutExcel, true);
+          try {
+            const dong = [];
+            let page = 1;
+            let totalPages = 1;
+            do {
+              const ketQua = await api.doc('/api/sanpham', {
+                page, pageSize: 100, q: trangThai.q, maLoai: trangThai.maLoai,
+                trangThai: trangThai.trangThai,
+                chiKhuyenMai: trangThai.chiKhuyenMai ? 'true' : '',
+                sapHet: trangThai.sapHet ? 'true' : '',
+                conHang: trangThai.conHang ? 'true' : '',
+                sortBy: trangThai.sortBy, sortDir: trangThai.sortDir,
+              });
+              dong.push(...(ketQua?.items ?? []));
+              totalPages = ketQua?.pagination?.totalPages ?? 1;
+              page += 1;
+            } while (page <= totalPages);
+            await xuatExcel({
+              tenTep: `san-pham_${new Date().toISOString().slice(0, 10)}`,
+              tenSheet: 'Sản phẩm',
+              cot: ['Mã sản phẩm', 'Tên sản phẩm', 'Loại', 'Mã loại', 'Giá bán', 'Tồn kho', 'Trạng thái'],
+              dong: dong.map((sp) => [sp.maSP, sp.tenSP, sp.tenLoai, sp.maLoai, Number(sp.gia), Number(sp.soLuong), sp.trangThai]),
+            });
+            thanhCong('Đã xuất tệp Excel', `${dong.length} sản phẩm.`);
+          } catch (loi) {
+            baoLoiApi(loi, 'Không xuất được tệp Excel');
+          } finally {
+            dangXuLy(nutExcel, false);
+          }
+        },
+      }),
+      ...(coQuyenQuanLy ? [nut({
+        nhan: 'Nhập Excel',
+        bieuTuong: 'tai-len',
+        lop: 'nut-trong nut-nho nut-xuat-du-lieu',
+        nghe: () => inputExcelSanPham.click(),
+      })] : []),
       nut({
         nhan: 'Cảnh báo tồn kho',
         bieuTuong: 'canh-bao',

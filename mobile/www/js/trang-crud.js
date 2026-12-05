@@ -7,7 +7,8 @@
 'use strict';
 
 import { api } from './api.js';
-import { danhSach } from './store.js';
+import { docExcel, xuatExcel } from './excel.js';
+import { coQuyen, danhSach } from './store.js';
 import { so, taiTep, taoCsv, tenTepCoNgay, tien } from './format.js';
 import {
   bang,
@@ -57,14 +58,16 @@ function dungBieuMau(cacTruong, ban = null, cheDo = 'tao') {
   const truongThuong = [];
 
   for (const khaiBao of cacTruong) {
-    const { anKhiTao, anKhiSua, chiDoc, rong, ...tuyChon } = khaiBao;
+    const { anKhiTao, anKhiSua, chiDoc, rong, khongMacDinhKhiSua, ...tuyChon } = khaiBao;
     if (cheDo === 'tao' && anKhiTao) continue;
     if (cheDo === 'sua' && anKhiSua) continue;
 
     const giaTriMacDinh = typeof tuyChon.giaTriMacDinh === 'function'
       ? tuyChon.giaTriMacDinh()
       : tuyChon.giaTriMacDinh;
-    const giaTri = ban && tuyChon.ten in ban ? ban[tuyChon.ten] : (giaTriMacDinh ?? '');
+    const giaTri = ban && tuyChon.ten in ban
+      ? ban[tuyChon.ten]
+      : (cheDo === 'sua' && khongMacDinhKhiSua ? '' : giaTriMacDinh ?? '');
 
     const cauHinhTruong = {
       ...tuyChon,
@@ -107,14 +110,20 @@ export function taoTrangCrud(khaiBao) {
     sapXepMacDinh = null,
     chieuMacDinh = 'asc',
     nhanThem = 'Thêm mới',
+    quyenTao = null,
     tenTepCsv = `danh-sach-${ma}`,
     xuatCsv = true,
+    xuatExcel: choXuatExcel = true,
+    nhapExcel = null,
     kichThuocHop = '',
     hanhDongThem = [],
     truocKhiGui = null,
     sauKhiTaoBieuMau = null,
     thaoTacThem = [],
     chuanBi = null,
+    khiRong = null,
+    xacNhanXoa = null,
+    thongBaoXoa = null,
   } = khaiBao;
 
   async function xuLy(container, ctx) {
@@ -208,11 +217,13 @@ export function taoTrangCrud(khaiBao) {
         bang({
           cot: cotBang,
           duLieu: items,
-          khiRong: oTrong({
-            tieuDe: 'Chưa có bản ghi nào',
-            moTa: 'Hãy thêm bản ghi mới hoặc điều chỉnh bộ lọc tìm kiếm.',
-            bieuTuong,
-          }),
+          khiRong: (typeof khiRong === 'function'
+            ? khiRong({ ...trangThai, loc: { ...trangThai.loc } })
+            : null) ?? oTrong({
+              tieuDe: 'Chưa có bản ghi nào',
+              moTa: 'Hãy thêm bản ghi mới hoặc điều chỉnh bộ lọc tìm kiếm.',
+              bieuTuong,
+            }),
           sapXep: {
             truong: trangThai.sortBy,
             chieu: trangThai.sortDir,
@@ -324,16 +335,22 @@ export function taoTrangCrud(khaiBao) {
 
     /** Xác nhận rồi xóa một bản ghi. */
     async function xoaBan(ban) {
-      const dongY = await xacNhan({
-        tieuDe: 'Xóa bản ghi',
-        noiDung: `Bạn có chắc chắn muốn xóa bản ghi "${ban?.[khaiBao.truongHienThi ?? tenKhoa] ?? ban?.[tenKhoa]}"? Thao tác này không thể hoàn tác.`,
-        nhanDongY: 'Xóa bản ghi',
-        nguyHiem: true,
-      });
+      const noiDungXacNhan = typeof xacNhanXoa === 'function'
+        ? xacNhanXoa(ban)
+        : {
+          tieuDe: 'Xóa bản ghi',
+          noiDung: `Bạn có chắc chắn muốn xóa bản ghi "${ban?.[khaiBao.truongHienThi ?? tenKhoa] ?? ban?.[tenKhoa]}"? Thao tác này không thể hoàn tác.`,
+          nhanDongY: 'Xóa bản ghi',
+          nguyHiem: true,
+        };
+      const dongY = await xacNhan(noiDungXacNhan);
       if (!dongY) return;
       try {
-        await api.xoa(`${duongDanApi}/${ban[tenKhoa]}`);
-        thanhCong('Đã xóa bản ghi');
+        const ketQua = await api.xoa(`${duongDanApi}/${ban[tenKhoa]}`);
+        const thongDiep = typeof thongBaoXoa === 'function'
+          ? thongBaoXoa(ban, ketQua)
+          : ketQua?.thongBao ?? 'Đã xóa bản ghi';
+        thanhCong(thongDiep);
         await veBang();
       } catch (loi) {
         baoLoiApi(loi, 'Không xóa được');
@@ -409,6 +426,7 @@ export function taoTrangCrud(khaiBao) {
         nut({
           nhan: 'Xuất CSV',
           bieuTuong: 'tai-xuong',
+          lop: 'nut-trong nut-nho nut-xuat-du-lieu',
           nghe: async () => {
             try {
               const { items } = await taiDuLieu();
@@ -430,7 +448,103 @@ export function taoTrangCrud(khaiBao) {
       );
     }
 
-    if (khaiBao.choTao !== false) {
+    if (choXuatExcel) {
+      phanBoLoc.append(nut({
+        nhan: 'Xuất Excel',
+        bieuTuong: 'tai-xuong',
+        lop: 'nut-trong nut-nho nut-xuat-du-lieu',
+        nghe: async function () {
+          const nutExcel = this;
+          dangXuLy(nutExcel, true);
+          try {
+            const tatCa = [];
+            let page = 1;
+            let totalPages = 1;
+            do {
+              const query = {
+                page,
+                pageSize: 100,
+                q: trangThai.q,
+                sortBy: trangThai.sortBy,
+                sortDir: trangThai.sortDir,
+                ...trangThai.loc,
+              };
+              const ketQua = await api.doc(duongDanApi, query);
+              tatCa.push(...(ketQua?.items ?? []));
+              totalPages = ketQua?.pagination?.totalPages ?? 1;
+              page += 1;
+            } while (page <= totalPages);
+            const cotExcel = cot.map((muc) => ({
+              tieuDe: muc.tieuDe,
+              lay: muc.lay ?? ((ban) => ban[muc.truong] ?? ''),
+            }));
+            await xuatExcel({
+              tenTep: tenTepCoNgay(tenTepCsv, 'xlsx').replace(/\.xlsx$/i, ''),
+              tenSheet: tieuDe,
+              cot: cotExcel.map((muc) => muc.tieuDe),
+              dong: tatCa.map((ban) => cotExcel.map((muc) => muc.lay(ban))),
+            });
+            thanhCong('Đã xuất tệp Excel', `${tatCa.length} dòng.`);
+          } catch (loi) {
+            baoLoiApi(loi, 'Không xuất được tệp Excel');
+          } finally {
+            dangXuLy(nutExcel, false);
+          }
+        },
+      }));
+    }
+
+    if (nhapExcel?.cot?.length && coQuyen(nhapExcel.quyen)) {
+      const inputExcel = document.createElement('input');
+      inputExcel.type = 'file';
+      inputExcel.accept = '.xlsx';
+      inputExcel.hidden = true;
+      inputExcel.style.display = 'none';
+      inputExcel.addEventListener('change', async () => {
+        const file = inputExcel.files?.[0];
+        inputExcel.value = '';
+        if (!file) return;
+        try {
+          const cacDong = await docExcel(file, nhapExcel.cot);
+          const dongY = await xacNhan({
+            tieuDe: 'Xác nhận nhập Excel',
+            noiDung: `Tệp có ${cacDong.length} dòng hợp lệ. Hệ thống sẽ tạo dữ liệu mới qua API và giữ nguyên dữ liệu đang có. Tiếp tục nhập?`,
+            nhanDongY: `Nhập ${cacDong.length} dòng`,
+          });
+          if (!dongY) return;
+          const nutNhap = [...phanBoLoc.querySelectorAll('button')].find((item) => item.dataset.excelImport === 'true');
+          if (nutNhap) dangXuLy(nutNhap, true);
+          const loiDong = [];
+          let soThanhCong = 0;
+          for (const muc of cacDong) {
+            try {
+              await api.post(duongDanApi, muc.duLieu);
+              soThanhCong += 1;
+            } catch (loi) {
+              loiDong.push(`Dòng ${muc.dong}: ${loi.message}`);
+            }
+          }
+          trangThai.page = 1;
+          await veBang();
+          thanhCong('Đã xử lý nhập Excel', `${soThanhCong} thành công, ${loiDong.length} lỗi.`);
+          if (loiDong.length) canhBao('Một số dòng chưa nhập được', loiDong.slice(0, 5).join('\n'));
+        } catch (loi) {
+          baoLoiApi(loi, 'Không đọc được tệp Excel');
+        } finally {
+          const nutNhap = [...phanBoLoc.querySelectorAll('button')].find((item) => item.dataset.excelImport === 'true');
+          if (nutNhap) dangXuLy(nutNhap, false);
+        }
+      });
+      phanBoLoc.append(inputExcel, nut({
+        nhan: 'Nhập Excel',
+        bieuTuong: 'tai-len',
+        lop: 'nut-trong nut-nho nut-xuat-du-lieu',
+        nghe: () => inputExcel.click(),
+      }));
+      phanBoLoc.lastElementChild.dataset.excelImport = 'true';
+    }
+
+    if (khaiBao.choTao !== false && (!quyenTao || coQuyen(quyenTao))) {
       phanBoLoc.append(nut({ nhan: nhanThem, bieuTuong: 'them', chinh: true, nghe: moBieuMauThem }));
     }
 

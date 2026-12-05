@@ -14,6 +14,7 @@ import {
   baoLoiApi,
   canhBao,
   dangXuLy,
+  danhSachChon,
   el,
   hopThoai,
   moTaCot,
@@ -33,17 +34,19 @@ import {
 const TRANG_THAI_PHIEU = ['Chờ duyệt', 'Hoàn thành', 'Đã hủy'];
 
 /** Dữ liệu dùng chung nạp trước cho biểu mẫu. */
-const DU_LIEU = { nhaCungCap: [], sanPham: [], nhanVien: [] };
+const DU_LIEU = { nhaCungCap: [], sanPham: [], loaiSanPham: [], nhanVien: [] };
 
 /** Nạp danh sách nhà cung cấp đang hợp tác và toàn bộ sản phẩm. */
 async function napDuLieu() {
   const nguoiDung = layNguoiDung();
-  const [ncc, sp] = await Promise.all([
+  const [ncc, sp, loai] = await Promise.all([
     api.doc('/api/nhacungcap/dang-hop-tac'),
     api.doc('/api/sanpham', { pageSize: 100 }),
+    api.doc('/api/loaisanpham', { pageSize: 100 }),
   ]);
   DU_LIEU.nhaCungCap = Array.isArray(ncc) ? ncc : (ncc?.items ?? []);
   DU_LIEU.sanPham = Array.isArray(sp?.items) ? sp.items : [];
+  DU_LIEU.loaiSanPham = Array.isArray(loai?.items) ? loai.items : [];
   if (nguoiDung?.maNV) {
     DU_LIEU.nhanVien = [{ maNV: nguoiDung.maNV, hoTen: nguoiDung.hoTen }];
   } else {
@@ -76,7 +79,7 @@ export const manHinh = {
     };
 
     const thanhCongCu = el('div', { lop: 'thanh-cong-cu' });
-    const vungBang = el('div', { lop: 'main-sub-list' });
+    const vungBang = el('div', { lop: 'main-sub-list main-sub-list-phieunhap' });
     const vungChiTiet = el('aside', { lop: 'main-sub-detail', thuocTinh: { 'aria-live': 'polite' } });
     const khungBangChiTiet = el('div', { lop: 'main-sub-form-layout' }, [vungBang, vungChiTiet]);
     let maBanDangChon = null;
@@ -121,7 +124,7 @@ export const manHinh = {
           theSoLieu({
             nhan: 'Nhà cung cấp lớn nhất',
             giaTri: vietTat(theoNhaCungCap[0]?.tenNCC ?? '—', 22),
-            phu: theoNhaCungCap[0] ? tien(theoNhaCungCap[0].tongChiPhi) : null,
+            phu: theoNhaCungCap[0] ? tien(theoNhaCungCap[0].tongChiPhi) : 'Chưa có phiếu đã duyệt',
             sac: 'sac-matcha',
             bieuTuong: 'bao-cao',
           })
@@ -155,6 +158,7 @@ export const manHinh = {
               lop: 'cot-thao-tac',
               dung: (ban) =>
                 el('div', { lop: 'gon', thuocTinh: { style: 'justify-content:flex-end' } }, [
+                  nut({ nhan: 'Xem chi tiết', bieuTuong: 'ho-so', nho: true, nghe: () => moChiTiet(ban) }),
                   ban.trangThai === 'Chờ duyệt'
                     ? nut({
                         nhan: 'Duyệt',
@@ -237,15 +241,6 @@ export const manHinh = {
         },
       });
 
-      const oTrangThai = truong({
-        ten: 'trangThai',
-        nhan: 'Trạng thái phiếu',
-        loai: 'select',
-        giaTri: ban?.trangThai ?? 'Chờ duyệt',
-        tuyChon: { muc: ['Chờ duyệt', 'Hoàn thành'] },
-        goiY: '"Hoàn thành" sẽ cộng ngay số lượng vào tồn kho.',
-      });
-
       const nguoiDung = layNguoiDung();
       const oNhanVien = cheDo === 'tao'
         ? truong({
@@ -265,6 +260,10 @@ export const manHinh = {
       const bangMatHang = taoBangMatHang({
         danhSachSanPham: DU_LIEU.sanPham,
         hienDonGia: true,
+        layGiaMacDinh: () => 0,
+        anChonSanPham: true,
+        anNutXoa: true,
+        choPhepDongRong: false,
         giaTriBanDau: (ban?.chiTiet ?? []).map((dong) => ({
           maSP: dong.maSP,
           soLuong: dong.soLuong,
@@ -272,13 +271,56 @@ export const manHinh = {
         })),
       });
 
+      const chonLoai = el('select', {});
+      chonLoai.append(
+        el('option', { vanBan: 'Chọn loại sản phẩm', thuocTinh: { value: '', disabled: true, selected: true } }),
+        el('option', { vanBan: 'Tất cả loại sản phẩm', thuocTinh: { value: '*' } })
+      );
+      for (const loai of DU_LIEU.loaiSanPham) {
+        chonLoai.append(el('option', { vanBan: loai.tenLoai, thuocTinh: { value: String(loai.maLoai) } }));
+      }
+      const oTimSanPham = el('input', {
+        kieu: 'search',
+        thuocTinh: { placeholder: 'Tìm tên sản phẩm...' },
+      });
+      const khoiChonSanPham = danhSachChon({
+        ten: 'sanPhamPhieuNhap',
+        cacMuc: DU_LIEU.sanPham.map((sp) => ({ giaTri: sp.maSP, nhan: `Mã ${sp.maSP} — ${sp.tenSP}` })),
+        dangChon: (ban?.chiTiet ?? []).map((dong) => dong.maSP),
+      });
+      const sanPhamTheoMa = new Map(DU_LIEU.sanPham.map((sp) => [Number(sp.maSP), sp]));
+      function locDanhSachSanPham() {
+        const maLoai = chonLoai.value;
+        const tuKhoa = oTimSanPham.value.trim().toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+        for (const oChon of khoiChonSanPham.querySelectorAll('input[type="checkbox"]')) {
+          const sp = sanPhamTheoMa.get(Number(oChon.value));
+          const ten = String(sp?.tenSP ?? '').toLocaleLowerCase('vi').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+          const khopLoai = !maLoai || maLoai === '*' || Number(sp?.maLoai) === Number(maLoai);
+          oChon.closest('label').hidden = !khopLoai || !ten.includes(tuKhoa);
+        }
+      }
+      chonLoai.addEventListener('change', locDanhSachSanPham);
+      oTimSanPham.addEventListener('input', locDanhSachSanPham);
+      khoiChonSanPham.addEventListener('change', (suKien) => {
+        const oChon = suKien.target.closest('input[type="checkbox"]');
+        if (!oChon) return;
+        if (oChon.checked) bangMatHang.themSanPham(oChon.value);
+        else bangMatHang.xoaSanPham(oChon.value);
+      });
+
       const bieuMau = el('form', { thuocTinh: { novalidate: true } }, [
-        el('div', { lop: 'luoi-hai-cot' }, [oNhaCungCap, oTrangThai]),
+        oNhaCungCap,
+        el('p', { lop: 'goi-y', vanBan: 'Phiếu mới sẽ ở trạng thái Chờ duyệt. Khi duyệt, hàng được cộng vào kho và giá bán tự điều chỉnh theo giá nhập + 10.000đ.' }),
         oNhanVien ? el('div', { lop: 'luoi-hai-cot', thuocTinh: { style: 'margin-top:12px' } }, [oNhanVien]) : null,
         el('div', { thuocTinh: { style: 'margin-top:16px' } }, [
           el('p', { lop: 'mo-chu nho-chu', thuocTinh: { style: 'margin-bottom:8px' } }, [
             'Danh sách mặt hàng nhập',
           ]),
+          el('div', { lop: 'luoi-hai-cot' }, [
+            el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Lọc theo loại sản phẩm' }), chonLoai]),
+            el('label', { lop: 'truong truong-tim-kiem' }, [el('span', { vanBan: 'Tìm sản phẩm' }), oTimSanPham]),
+          ]),
+          el('div', { thuocTinh: { style: 'margin-top:8px' } }, [khoiChonSanPham]),
           bangMatHang.el,
         ]),
       ]);
@@ -313,16 +355,11 @@ export const manHinh = {
           canhBao('Chưa có mặt hàng', 'Vui lòng chọn ít nhất một mặt hàng để nhập.');
           return;
         }
-        const thieuSoLuong = chiTiet.some((dong) => !dong.soLuong || dong.soLuong <= 0);
-        if (thieuSoLuong) {
-          canhBao('Số lượng chưa hợp lệ', 'Mỗi mặt hàng phải có số lượng lớn hơn 0.');
-          return;
-        }
+        if (!bangMatHang.kiemTra()) return;
 
         const duLieu = {
           maNCC,
           chiTiet,
-          trangThai: oTrangThai.querySelector('select').value,
           ...(oNhanVien ? { maNV: Number(oNhanVien.querySelector('select').value) || null } : {}),
         };
 
@@ -332,7 +369,9 @@ export const manHinh = {
             await api.post('/api/phieunhap', duLieu);
             thanhCong('Đã lập phiếu nhập', `Tổng tiền: ${tien(bangMatHang.tongTien())}`);
           } else {
-            await api.put(`/api/phieunhap/${ban.maPNH}`, { chiTiet });
+            await api.put(`/api/phieunhap/${ban.maPNH}`, {
+              chiTiet,
+            });
             thanhCong('Đã lưu phiếu nhập');
           }
           hop.dong();
@@ -430,6 +469,8 @@ export const manHinh = {
       xoaHet(vungChiTiet);
       vungChiTiet.classList.remove('dang-hien');
       khungBangChiTiet.classList.remove('co-chi-tiet');
+      vungChiTiet.removeAttribute('role');
+      vungChiTiet.removeAttribute('aria-modal');
     }
 
     async function moChiTiet(ban, taiLaiBang = true) {
@@ -494,6 +535,7 @@ export const manHinh = {
           ]),
           el('div', { lop: 'gon', thuocTinh: { style: 'align-items:center;gap:8px' } }, [
             nhan(chiTiet.trangThai),
+            nut({ nhan: 'In / lưu PDF', bieuTuong: 'bao-cao', lop: 'nut-trong nut-nho', nghe: inChiTiet }),
             nut({ nhan: 'Đóng', lop: 'nut-trong nut-nho', nghe: () => {
               maBanDangChon = null;
               vungBang.querySelectorAll('tbody tr').forEach((hang) => hang.classList.remove('dong-dang-chon'));
@@ -505,6 +547,23 @@ export const manHinh = {
       );
       vungChiTiet.classList.add('dang-hien');
       khungBangChiTiet.classList.add('co-chi-tiet');
+      vungChiTiet.setAttribute('role', 'dialog');
+      if (window.matchMedia('(max-width: 720px)').matches) vungChiTiet.setAttribute('aria-modal', 'true');
+    }
+
+    khungBangChiTiet.addEventListener('click', (suKien) => {
+      if (suKien.target !== khungBangChiTiet || !khungBangChiTiet.classList.contains('co-chi-tiet')) return;
+      maBanDangChon = null;
+      vungBang.querySelectorAll('tbody tr').forEach((hang) => hang.classList.remove('dong-dang-chon'));
+      veKhungRongChiTiet();
+    });
+
+    function inChiTiet() {
+      const donDep = () => document.body.classList.remove('in-chi-tiet');
+      document.body.classList.add('in-chi-tiet');
+      window.addEventListener('afterprint', donDep, { once: true });
+      window.print();
+      window.setTimeout(donDep, 60000);
     }
 
     /* ----------------------------- THANH CÔNG CỤ ---------------------------- */

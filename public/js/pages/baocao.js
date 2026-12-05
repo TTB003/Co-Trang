@@ -1,11 +1,13 @@
 /**
  * Trang NHÓM 12 — Báo cáo và thống kê (CN12.1 → CN12.6).
  * Gồm: doanh thu, sản phẩm bán chạy, nhập hàng, tồn kho, khách hàng,
- * khách hàng thân thiết — kèm chức năng kết xuất CSV.
+ * khách hàng thân thiết — hỗ trợ kết xuất CSV/Excel và in/lưu PDF.
  */
 'use strict';
 
 import { api } from '../api.js';
+import { manHinh as manHinhTongQuan } from './tong-quan.js';
+import { xuatExcel } from '../excel.js';
 import { phanTram, so, taiTep, tenTepCoNgay, tien, tienRutGon, vietTat } from '../format.js';
 import {
   bang,
@@ -21,6 +23,7 @@ import {
   oTrong,
   the,
   theSoLieu,
+  thanhCong,
   xoaHet,
 } from '../ui.js';
 
@@ -40,35 +43,39 @@ export function baoCaoSangCsv(baoBieu) {
 
 /** Nút kết xuất một loại báo cáo thành tệp CSV (CN12.6). */
 function nutXuat(loai, thamSoThem = {}) {
-  const nutTai = nut({
-    nhan: 'Xuất CSV',
-    bieuTuong: 'tai-xuong',
-    lop: 'nut-trong nut-nho',
-    nghe: async () => {
-      dangXuLy(nutTai, true);
-      try {
-        const baoCao = await api.doc('/api/baocao/xuat', {
-          loai,
-          ...BO_LOC,
-          ...(typeof thamSoThem === 'function' ? thamSoThem() : thamSoThem),
+  const xuat = async (dinhDang, nutTai) => {
+    dangXuLy(nutTai, true);
+    try {
+      const baoCao = await api.doc('/api/baocao/xuat', {
+        loai,
+        ...BO_LOC,
+        ...(typeof thamSoThem === 'function' ? thamSoThem() : thamSoThem),
+      });
+      if (!baoCao?.cot) throw new Error('Máy chủ không trả về dữ liệu báo cáo.');
+      if (dinhDang === 'xlsx') {
+        await xuatExcel({
+          tenTep: tenTepCoNgay(`bao-cao-${loai}`, 'xlsx'),
+          tenSheet: loai,
+          cot: baoCao.cot,
+          dong: baoCao.dong ?? [],
         });
-        if (!baoCao?.cot) {
-          baoLoiApi(new Error('Máy chủ không trả về dữ liệu báo cáo.'), 'Không xuất được tệp');
-          return;
-        }
+      } else {
         taiTep(tenTepCoNgay(`bao-cao-${loai}`), baoCaoSangCsv(baoCao));
-      } catch (loi) {
-        baoLoiApi(loi, 'Không xuất được tệp');
-      } finally {
-        dangXuLy(nutTai, false);
       }
-    },
-  });
-  return nutTai;
+      thanhCong(`Đã xuất tệp ${dinhDang === 'xlsx' ? 'Excel' : 'CSV'}`, `${baoCao.dong?.length ?? 0} dòng.`);
+    } catch (loi) {
+      baoLoiApi(loi, 'Không xuất được tệp');
+    } finally {
+      dangXuLy(nutTai, false);
+    }
+  };
+  const nutCsv = nut({ nhan: 'Xuất CSV', bieuTuong: 'tai-xuong', lop: 'nut-trong nut-nho nut-xuat-du-lieu', nghe: function () { return xuat('csv', this); } });
+  const nutExcel = nut({ nhan: 'Xuất Excel', bieuTuong: 'tai-xuong', lop: 'nut-trong nut-nho nut-xuat-du-lieu', nghe: function () { return xuat('xlsx', this); } });
+  return el('div', { lop: 'gon' }, [nutCsv, nutExcel]);
 }
 
 /** Dựng thanh công cụ lọc thời gian cho một báo cáo. */
-function thanhLocThoiGian({ khiDoi, congCuThem = null }) {
+function thanhLocThoiGian({ khiDoi, congCuThem = null, gon = false }) {
   const oTuNgay = el('input', { kieu: 'date', giaTri: BO_LOC.tuNgay });
   const oDenNgay = el('input', { kieu: 'date', giaTri: BO_LOC.denNgay });
 
@@ -80,10 +87,13 @@ function thanhLocThoiGian({ khiDoi, congCuThem = null }) {
   oTuNgay.addEventListener('change', apDung);
   oDenNgay.addEventListener('change', apDung);
 
-  const thanh = el('div', { lop: 'thanh-cong-cu' }, [
+  const thanh = el('div', {
+    lop: gon ? 'nhom-bo-loc' : 'thanh-cong-cu',
+    thuocTinh: gon ? { style: 'display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:0;border:0;background:transparent' } : {},
+  }, [
     el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Từ ngày' }), oTuNgay]),
     el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Đến ngày' }), oDenNgay]),
-    el('div', { lop: 'day-khoang-cach' }),
+    ...(gon ? [] : [el('div', { lop: 'day-khoang-cach' })]),
   ]);
 
   if (congCuThem) thanh.append(congCuThem);
@@ -117,10 +127,14 @@ export const manHinh = {
   quyen: 'report.view',
 
   async hienThi(container) {
-    /** Hàm nạp lại của từng tab, dùng cho bộ lọc thời gian dùng chung. */
-    const hamTaiLai = {};
+    function tabTongQuan() {
+      const noiDung = el('div', {});
+      manHinhTongQuan.hienThi(noiDung).catch((loi) => {
+        noiDung.append(el('p', { lop: 'mo-chu', vanBan: `Không tải được tổng quan: ${loi.message}` }));
+      });
+      return noiDung;
+    }
 
-    /** Bộ chọn năm/quý dùng riêng cho doanh thu và sản phẩm bán chạy. */
     function taoBoLocNamQuy(khiDoi, { coTatCaQuy = false, khiDoiNam = null } = {}) {
       const oNam = el('select', {});
       const oQuy = el('select', {});
@@ -143,7 +157,7 @@ export const manHinh = {
         })));
         if (!(du.cacNam ?? []).length) oNam.append(el('option', { vanBan: String(du.namMoiNhat), thuocTinh: { value: String(du.namMoiNhat) } }));
         oNam.value = String(du.namMoiNhat);
-        capNhatQuy(oNam.value, du.quyMoiNhat);
+        capNhatQuy(oNam.value, coTatCaQuy ? null : du.quyMoiNhat);
         return du;
       });
       oNam.addEventListener('change', () => {
@@ -163,9 +177,78 @@ export const manHinh = {
       };
     }
 
+    /** Bộ lọc kỳ có thể chọn quý và tháng cho các báo cáo lịch sử. */
+    function taoBoLocKyTong(khiDoi, { coTong = true } = {}) {
+      const phamVi = el('select', {});
+      const cacPhamVi = [
+        ...(coTong ? [['tat-ca', 'Tổng']] : []),
+        ['nam', 'Theo năm'],
+        ['khoang-ngay', 'Lọc từ ngày đến ngày'],
+      ];
+      for (const [value, label] of cacPhamVi) {
+        phamVi.append(el('option', { vanBan: label, thuocTinh: { value } }));
+      }
+      phamVi.value = coTong ? 'tat-ca' : 'nam';
+      let oThang;
+      let capNhatThang = () => {};
+      const boLocNam = taoBoLocNamQuy(khiDoi, {
+        coTatCaQuy: true,
+        khiDoiNam: () => { oThang.value = ''; capNhatThang(); capNhat(); khiDoi(); },
+      });
+      oThang = el('select', { nghe: { change: khiDoi } });
+      const nhanThang = el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Tháng' }), oThang]);
+      capNhatThang = () => {
+        xoaHet(oThang);
+        oThang.append(el('option', { vanBan: 'Tất cả tháng', thuocTinh: { value: '' } }));
+        const quy = Number(boLocNam.oQuy.value);
+        if (!quy) return;
+        for (let thang = (quy - 1) * 3 + 1; thang <= quy * 3; thang += 1) {
+          oThang.append(el('option', { vanBan: `Tháng ${thang}`, thuocTinh: { value: String(thang) } }));
+        }
+      };
+      capNhatThang();
+      boLocNam.oQuy.addEventListener('change', () => { oThang.value = ''; capNhatThang(); capNhat(); khiDoi(); });
+      const locNgay = thanhLocThoiGian({ khiDoi, gon: true });
+      const nhanNam = el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Năm' }), boLocNam.oNam]);
+      const nhanQuy = el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Quý' }), boLocNam.oQuy]);
+      const capNhat = () => {
+        const laNam = phamVi.value === 'nam';
+        const laNgay = phamVi.value === 'khoang-ngay';
+        nhanNam.hidden = !laNam;
+        nhanQuy.hidden = !laNam;
+        nhanThang.hidden = !laNam || !boLocNam.oQuy.value;
+        locNgay.hidden = !laNgay;
+        locNgay.style.display = laNgay ? 'flex' : 'none';
+      };
+      phamVi.addEventListener('change', () => { capNhat(); khiDoi(); });
+      capNhat();
+      return {
+        sanSang: boLocNam.sanSang,
+        query: () => phamVi.value === 'nam'
+          ? {
+            nam: boLocNam.oNam.value,
+            ...(boLocNam.oQuy.value ? { quy: boLocNam.oQuy.value } : {}),
+            ...(oThang.value ? { thang: oThang.value } : {}),
+            tuNgay: '',
+            denNgay: '',
+          }
+          : phamVi.value === 'khoang-ngay'
+            ? { tuNgay: BO_LOC.tuNgay, denNgay: BO_LOC.denNgay }
+            : { tuNgay: '', denNgay: '' },
+        thanh: (congCuThem = null) => el('div', { lop: 'thanh-cong-cu' }, [
+          el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Thời gian' }), phamVi]),
+          locNgay,
+          nhanNam,
+          nhanQuy,
+          nhanThang,
+          el('div', { lop: 'day-khoang-cach' }),
+          ...(congCuThem ? [congCuThem] : []),
+        ]),
+      };
+    }
+
     /** Tab 1 — doanh thu theo ngày/tháng/năm. */
     function tabDoanhThu() {
-      hamTaiLai['doanh-thu'] = taiLai;
       const kieu = { giaTri: 'thang' };
 
       const vung = el('div', {});
@@ -173,11 +256,14 @@ export const manHinh = {
         coTatCaQuy: true,
         khiDoiNam: () => { oThang.value = ''; capNhatThang(); capNhatHienThiKy(); taiLai(); },
       });
+      const locKhoangNgay = thanhLocThoiGian({ khiDoi: taiLai, gon: true });
       const phamVi = { giaTri: 'tat-ca' };
       let nhanNam;
       let nhanQuy;
       let nhanThang;
       const capNhatHienThiKy = () => {
+        locKhoangNgay.hidden = phamVi.giaTri !== 'khoang-ngay';
+        locKhoangNgay.style.display = locKhoangNgay.hidden ? 'none' : 'flex';
         if (nhanNam) nhanNam.style.display = phamVi.giaTri === 'nam' ? '' : 'none';
         if (nhanQuy) nhanQuy.style.display = phamVi.giaTri === 'nam' ? '' : 'none';
         if (nhanThang) nhanThang.style.display = phamVi.giaTri === 'nam' && Boolean(boLoc.oQuy.value) ? '' : 'none';
@@ -190,7 +276,7 @@ export const manHinh = {
         capNhatHienThiKy();
         taiLai();
       } } });
-      for (const [giaTri, nhanPhamVi] of [['tat-ca', 'Tổng'], ['nam', 'Theo năm']]) {
+      for (const [giaTri, nhanPhamVi] of [['tat-ca', 'Tổng'], ['nam', 'Theo năm'], ['khoang-ngay', 'Lọc từ ngày đến ngày']]) {
         oPhamVi.append(el('option', { vanBan: nhanPhamVi, thuocTinh: { value: giaTri, selected: giaTri === phamVi.giaTri } }));
       }
       const oThang = el('select', { nghe: { change: taiLai } });
@@ -216,11 +302,11 @@ export const manHinh = {
           const boLocKy = phamVi.giaTri === 'nam'
             ? { nam: boLoc.oNam.value, ...(boLoc.oQuy.value ? { quy: boLoc.oQuy.value } : {}), ...(oThang.value ? { thang: oThang.value } : {}) }
             : {};
-          kieu.giaTri = phamVi.giaTri !== 'nam' ? 'nam' : oThang.value ? 'ngay' : boLoc.oQuy.value ? 'thang' : 'quy';
+          kieu.giaTri = phamVi.giaTri === 'khoang-ngay' ? 'ngay' : phamVi.giaTri !== 'nam' ? 'nam' : oThang.value ? 'ngay' : boLoc.oQuy.value ? 'thang' : 'quy';
           const du = await api.doc('/api/baocao/doanh-thu', {
             kieu: kieu.giaTri,
             ...boLocKy,
-            ...BO_LOC,
+            ...(phamVi.giaTri === 'khoang-ngay' ? BO_LOC : {}),
           });
           let chiTiet = du.chiTiet ?? [];
           if (phamVi.giaTri === 'nam' && !boLoc.oQuy.value) {
@@ -240,7 +326,7 @@ export const manHinh = {
           }
 
           vung.append(
-            el('div', { lop: 'luoi-thong-ke', thuocTinh: { style: 'padding:16px 18px 0' } }, [
+            el('div', { lop: 'luoi-thong-ke bao-cao-so-lieu', thuocTinh: { style: 'padding:16px 18px 0' } }, [
               theSoLieu({
                 nhan: 'Tổng doanh thu',
                 giaTri: tien(du.tongQuan?.tongDoanhThu ?? 0),
@@ -254,9 +340,25 @@ export const manHinh = {
                 bieuTuong: 'bao-cao',
               }),
               theSoLieu({
-                nhan: 'Tổng tiền lời gộp ước tính',
-                giaTri: tien(du.tongQuan?.loiNhuanGopUocTinh ?? 0),
-                phu: `Doanh thu trừ giá vốn (${tien(du.tongQuan?.tongGiaVonUocTinh ?? 0)})`,
+                nhan: 'Tổng nhập hàng',
+                giaTri: tien(du.tongQuan?.tongChiNhapHang ?? 0),
+                phu: Number(du.tongQuan?.tongChiNhapHang ?? 0) > 0
+                  ? 'Phiếu nhập hoàn thành trong kỳ'
+                  : 'Không phát sinh nhập hàng trong kỳ',
+                sac: 'sac-steel',
+                bieuTuong: 'phieu-nhap',
+              }),
+              theSoLieu({
+                nhan: 'Tổn thất hàng hư/mất',
+                giaTri: tien(du.tongQuan?.tongTonThatHangHu ?? 0),
+                phu: 'Theo giá vốn nhập gần nhất tại lúc giảm tồn',
+                sac: 'sac-chili',
+                bieuTuong: 'canh-bao',
+              }),
+              theSoLieu({
+                nhan: 'Lợi nhuận ròng',
+                giaTri: tien(du.tongQuan?.loiNhuanRong ?? 0),
+                phu: 'Doanh thu trừ tiền nhập và tổn thất hàng hư/mất',
                 sac: 'sac-matcha',
                 bieuTuong: 'tien',
               }),
@@ -267,7 +369,7 @@ export const manHinh = {
                 bieuTuong: 'diem-thuong',
               }),
             ]),
-            el('div', { thuocTinh: { style: 'padding:16px 18px' } }, [
+            el('div', { lop: 'bao-cao-khu-vuc' }, [
               chiTiet.length
                 ? the({
                     tieuDe: `Doanh thu ${kieu.giaTri === 'ngay' ? 'theo ngày' : kieu.giaTri === 'thang' ? 'theo tháng' : kieu.giaTri === 'quy' ? 'theo quý' : 'theo năm'}`,
@@ -296,6 +398,13 @@ export const manHinh = {
                           { tieuDe: 'Số đơn', lop: 'so', lay: (ban) => so(ban.soDon) },
                           { tieuDe: 'Doanh thu', lop: 'so', lay: (ban) => tien(ban.doanhThu) },
                           {
+                            tieuDe: 'Chi nhập hàng',
+                            lop: 'so',
+                            lay: (ban) => tien(ban.chiNhapHang ?? 0),
+                          },
+                          { tieuDe: 'Tổn thất hàng', lop: 'so', lay: (ban) => tien(ban.tienTonThat ?? 0) },
+                          { tieuDe: 'Lợi nhuận ròng', lop: 'so', lay: (ban) => tien(ban.loiNhuanRong ?? ban.doanhThu) },
+                          {
                             tieuDe: 'Đơn trung bình',
                             lop: 'so',
                             lay: (ban) => tien(ban.giaTriDonTrungBinh),
@@ -318,11 +427,12 @@ export const manHinh = {
       return el('div', {}, [
         el('div', { lop: 'thanh-cong-cu' }, [
           el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Thời gian' }), oPhamVi]),
+          locKhoangNgay,
           nhanNam,
           nhanQuy,
           nhanThang,
           el('div', { lop: 'day-khoang-cach' }),
-          nutXuat('doanhthu', () => ({ kieu: kieu.giaTri, ...(phamVi.giaTri === 'nam' ? { nam: boLoc.oNam.value, ...(boLoc.oQuy.value ? { quy: boLoc.oQuy.value } : {}), ...(oThang.value ? { thang: oThang.value } : {}) } : {}) })),
+          nutXuat('doanhthu', () => ({ kieu: kieu.giaTri, ...(phamVi.giaTri === 'nam' ? { nam: boLoc.oNam.value, ...(boLoc.oQuy.value ? { quy: boLoc.oQuy.value } : {}), ...(oThang.value ? { thang: oThang.value } : {}) } : {}), ...(phamVi.giaTri === 'khoang-ngay' ? BO_LOC : { tuNgay: '', denNgay: '' }) })),
         ]),
         vung,
       ]);
@@ -330,10 +440,9 @@ export const manHinh = {
 
     /** Tab 2 — sản phẩm bán chạy. */
     function tabSanPham() {
-      hamTaiLai['san-pham'] = taiLai;
       const vung = el('div', {});
       let top = 10;
-      const boLoc = taoBoLocNamQuy(taiLai);
+      const boLoc = taoBoLocKyTong(taiLai);
       const oTop = el('select', {
         nghe: {
           change: (suKien) => {
@@ -353,13 +462,13 @@ export const manHinh = {
         try {
           await boLoc.sanSang;
           xoaHet(vung);
-          const du = await api.doc('/api/baocao/san-pham-ban-chay', { top, ...boLoc.query(), ...BO_LOC });
+          const du = await api.doc('/api/baocao/san-pham-ban-chay', { top, ...boLoc.query() });
           const items = du.items ?? [];
           vung.append(
             items.length
-              ? el('div', { thuocTinh: { style: 'padding:16px 18px;display:grid;gap:16px' } }, [
+              ? el('div', { lop: 'bao-cao-san-pham-layout bao-cao-khu-vuc' }, [
                   the({
-                    tieuDe: `Sản phẩm bán trong Quý ${boLoc.oQuy.value} năm ${boLoc.oNam.value}`,
+                    tieuDe: 'Sản phẩm bán theo kỳ đã chọn',
                     than: bieuDoNgang(
                       items.map((sp) => ({ nhan: vietTat(sp.tenSP, 28), giaTri: Number(sp.tongSoLuong) })),
                       { dinhDang: (v) => `${so(v)} ly` }
@@ -375,7 +484,7 @@ export const manHinh = {
                       { dinhDang: (v) => tienRutGon(v) }
                     ),
                   }),
-                  el('div', { lop: 'the' }, [
+                  el('div', { lop: 'the bao-cao-san-pham-bang' }, [
                     el('div', { lop: 'the-than day' }, [
                       bang({
                         cot: [
@@ -406,33 +515,32 @@ export const manHinh = {
 
       taiLai();
       return el('div', {}, [
-        el('div', { lop: 'thanh-cong-cu' }, [
+        boLoc.thanh(el('div', { lop: 'gon bao-cao-top-dieu-khien' }, [
           el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Số lượng' }), oTop]),
-          boLoc.thanh(),
-          el('div', { lop: 'day-khoang-cach' }),
           nutXuat('sanpham', () => ({ top, ...boLoc.query() })),
-        ]),
+        ])),
         vung,
       ]);
     }
 
     /** Tab 3 — nhập hàng và chi phí. */
     function tabNhapHang() {
-      hamTaiLai['nhap-hang'] = taiLai;
       const vung = el('div', {});
+      const boLoc = taoBoLocKyTong(taiLai);
 
       /** Nạp báo cáo nhập hàng theo nhà cung cấp và theo tháng. */
       async function taiLai() {
         xoaHet(vung);
         try {
-          const du = await api.doc('/api/baocao/nhap-hang', { ...BO_LOC });
+          await boLoc.sanSang;
+          const du = await api.doc('/api/baocao/nhap-hang', boLoc.query());
           const tongQuan = du.tongQuan ?? {};
           const theoNcc = du.theoNhaCungCap ?? [];
           const theoThang = du.theoThang ?? [];
           const sanPhamNhapNhieu = du.sanPhamNhapNhieu ?? [];
 
           vung.append(
-            el('div', { lop: 'luoi-thong-ke', thuocTinh: { style: 'padding:16px 18px 0' } }, [
+            el('div', { lop: 'luoi-thong-ke bao-cao-so-lieu', thuocTinh: { style: 'padding:16px 18px 0' } }, [
               theSoLieu({
                 nhan: 'Tổng chi phí nhập hàng',
                 giaTri: tien(tongQuan.tongChiPhi ?? 0),
@@ -452,7 +560,7 @@ export const manHinh = {
                 bieuTuong: 'nha-cung-cap',
               }),
             ]),
-            el('div', { thuocTinh: { style: 'padding:16px 18px;display:grid;gap:16px' } }, [
+            el('div', { lop: 'bao-cao-khu-vuc' }, [
               theoThang.length
                 ? the({
                     tieuDe: 'Chi phí nhập hàng theo tháng',
@@ -465,7 +573,7 @@ export const manHinh = {
                   })
                 : null,
               theoNcc.length
-                ? el('div', { lop: 'the' }, [
+                ? el('div', { lop: 'the bao-cao-bang-ncc' }, [
                     el('div', { lop: 'the-dau' }, [
                       el('div', {}, [el('h2', { vanBan: 'Chi phí theo nhà cung cấp' })]),
                     ]),
@@ -520,17 +628,13 @@ export const manHinh = {
 
       taiLai();
       return el('div', {}, [
-        el('div', { lop: 'thanh-cong-cu' }, [
-          el('div', { lop: 'day-khoang-cach' }),
-          nutXuat('nhaphang'),
-        ]),
+        boLoc.thanh(nutXuat('nhaphang', () => boLoc.query())),
         vung,
       ]);
     }
 
     /** Tab 4 — tồn kho. */
     function tabTonKho() {
-      hamTaiLai['ton-kho'] = taiLai;
       const vung = el('div', {});
       let chiDuoiNguong = false;
       let nguongSapHet = 20;
@@ -582,17 +686,18 @@ export const manHinh = {
 
     /** Tab 5 — khách hàng theo độ tuổi, giới tính và sở thích. */
     function tabKhachHang() {
-      hamTaiLai['khach-hang'] = taiLai;
       const vung = el('div', {});
+      const boLoc = taoBoLocKyTong(taiLai, { coTong: false });
 
       /** Nạp báo cáo khách hàng. */
       async function taiLai() {
         xoaHet(vung);
         try {
-          const du = await api.doc('/api/baocao/khach-hang');
+          await boLoc.sanSang;
+          const du = await api.doc('/api/baocao/khach-hang', boLoc.query());
           const tq = du.tongQuan ?? {};
           vung.append(
-            el('div', { lop: 'luoi-thong-ke', thuocTinh: { style: 'padding:16px 18px 0' } }, [
+            el('div', { lop: 'luoi-thong-ke bao-cao-so-lieu', thuocTinh: { style: 'padding:16px 18px 0' } }, [
               theSoLieu({
                 nhan: 'Tổng khách hàng',
                 giaTri: so(tq.tongKhachHang ?? 0),
@@ -617,7 +722,7 @@ export const manHinh = {
                 bieuTuong: 'diem-thuong',
               }),
             ]),
-            el('div', { thuocTinh: { style: 'padding:16px 18px;display:grid;gap:16px' } }, [
+            el('div', { lop: 'bao-cao-khu-vuc' }, [
               the({
                 tieuDe: 'Phân bố theo nhóm tuổi',
                 than: (du.theoDoTuoi ?? []).length
@@ -692,16 +797,16 @@ export const manHinh = {
 
       taiLai();
       return el('div', {}, [
-        el('div', { lop: 'thanh-cong-cu' }, [el('div', { lop: 'day-khoang-cach' }), nutXuat('khachhang')]),
+        boLoc.thanh(nutXuat('khachhang', () => boLoc.query())),
         vung,
       ]);
     }
 
     /** Tab 6 — khách hàng thân thiết. */
     function tabThanThiet() {
-      hamTaiLai['than-thiet'] = taiLai;
       const vung = el('div', {});
       let top = 10;
+      const boLoc = taoBoLocKyTong(taiLai, { coTong: false });
       const oTop = el('select', {
         nghe: {
           change: (suKien) => {
@@ -720,10 +825,11 @@ export const manHinh = {
       async function taiLai() {
         xoaHet(vung);
         try {
-          const du = await api.doc('/api/baocao/khach-hang-than-thiet', { top });
+          await boLoc.sanSang;
+          const du = await api.doc('/api/baocao/khach-hang-than-thiet', { top, ...boLoc.query() });
           const items = du.items ?? [];
           vung.append(
-            el('div', { thuocTinh: { style: 'padding:16px 18px' } }, [
+            el('div', { lop: 'bao-cao-khu-vuc' }, [
               items.length
                 ? the({
                     tieuDe: `Top ${top} khách hàng thân thiết`,
@@ -757,17 +863,17 @@ export const manHinh = {
 
       taiLai();
       return el('div', {}, [
-        el('div', { lop: 'thanh-cong-cu' }, [
+        boLoc.thanh(el('div', { lop: 'gon bao-cao-top-dieu-khien' }, [
           el('label', { lop: 'truong truong-ngan' }, [el('span', { vanBan: 'Số lượng' }), oTop]),
-          el('div', { lop: 'day-khoang-cach' }),
-          nutXuat('khachhangthanthiet', { top }),
-        ]),
+          nutXuat('khachhangthanthiet', () => ({ top, ...boLoc.query() })),
+        ])),
         vung,
       ]);
     }
 
     /** Báo cáo hóa đơn theo nhân viên, khách hàng, sản phẩm; kèm tổng thu chi. */
     const tabs = khuTab([
+      { ma: 'tong-quan', nhan: 'Tổng quan', dung: tabTongQuan },
       { ma: 'doanh-thu', nhan: 'Doanh thu', dung: tabDoanhThu },
       { ma: 'san-pham', nhan: 'Sản phẩm bán chạy', dung: tabSanPham },
       { ma: 'nhap-hang', nhan: 'Nhập hàng & chi phí', dung: tabNhapHang },
@@ -777,22 +883,14 @@ export const manHinh = {
     ]);
 
     container.append(
-      el('div', { lop: 'the', thuocTinh: { style: 'margin-bottom:16px' } }, [
-        thanhLocThoiGian({ khiDoi: () => taiLaiTatCa() }),
-      ]),
       the({
         tieuDe: 'Báo cáo & thống kê',
-        ghiChu: 'Chọn báo cáo con, lọc kỳ, xuất CSV hoặc in và lưu trang báo cáo thành PDF.',
+        ghiChu: 'Chọn báo cáo con, lọc kỳ, xuất CSV/Excel hoặc in và lưu báo cáo thành PDF.',
         than: el('div', {}, [tabs.tabEl, tabs.thanEl]),
         lopThan: 'the-than day',
       })
     );
 
-    /* Bộ lọc thời gian dùng chung chỉ nạp lại đúng tab đang mở. */
-    function taiLaiTatCa() {
-      const ham = hamTaiLai[tabs.dangChon];
-      if (typeof ham === 'function') ham();
-    }
   },
 };
 
@@ -802,7 +900,7 @@ function veBaoCaoTonKho(du) {
   const items = du.items ?? [];
   const theoLoai = du.theoLoai ?? [];
   return el('div', {}, [
-    el('div', { lop: 'luoi-thong-ke', thuocTinh: { style: 'padding:16px 18px 0' } }, [
+    el('div', { lop: 'luoi-thong-ke bao-cao-so-lieu', thuocTinh: { style: 'padding:16px 18px 0' } }, [
       theSoLieu({
         nhan: 'Số sản phẩm',
         giaTri: so(tq.tongSanPham ?? 0),
@@ -828,7 +926,7 @@ function veBaoCaoTonKho(du) {
         bieuTuong: 'canh-bao',
       }),
     ]),
-    el('div', { thuocTinh: { style: 'padding:16px 18px;display:grid;gap:16px' } }, [
+    el('div', { lop: 'bao-cao-khu-vuc' }, [
       theoLoai.length
         ? the({
             tieuDe: 'Giá trị tồn kho theo loại sản phẩm',

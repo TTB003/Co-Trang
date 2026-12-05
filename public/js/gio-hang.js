@@ -37,6 +37,10 @@ export function taoBangMatHang(tuyChon = {}) {
     hienDonGia = true,
     giaTriBanDau = [],
     khiDoi = null,
+    layGiaMacDinh = null,
+    anChonSanPham = false,
+    anNutXoa = false,
+    choPhepDongRong = true,
   } = tuyChon;
 
   const bangSanPham = new Map(danhSachSanPham.map((sp) => [Number(sp.maSP), sp]));
@@ -107,7 +111,9 @@ export function taoBangMatHang(tuyChon = {}) {
           const maSP = Number(suKien.target.value);
           const sp = bangSanPham.get(maSP);
           const oDonGia = dong.querySelector('[data-vai-tro="donGia"]');
-          if (oDonGia && sp) oDonGia.value = dinhDangSoO(sp.gia);
+          if (oDonGia && sp) oDonGia.value = dinhDangSoO(layGiaMacDinh ? layGiaMacDinh(sp) : sp.gia);
+          const oTenSP = dong.querySelector('[data-vai-tro="tenSanPham"]');
+          if (oTenSP) oTenSP.textContent = sp?.tenSP ?? '';
           const oTon = dong.querySelector('[data-vai-tro="tonKho"]');
           if (oTon && sp) {
             oTon.textContent = sp.tonKho === undefined || sp.tonKho === null ? '' : `Tồn: ${so(sp.tonKho)}`;
@@ -126,34 +132,58 @@ export function taoBangMatHang(tuyChon = {}) {
         })
       );
     }
+    if (anChonSanPham) oChon.hidden = true;
+    const sanPhamBanDau = bangSanPham.get(Number(giaTri.maSP));
 
     const oSoLuong = el('input', {
       thuocTinh: { 'data-vai-tro': 'soLuong', inputmode: 'numeric', placeholder: 'SL' },
     });
     oSoLuong.value = giaTri.soLuong ? dinhDangSoO(giaTri.soLuong) : '1';
+    const loiSoLuong = el('small', { lop: 'loi-truong-so', thuocTinh: { role: 'alert', hidden: true } });
 
     const oDonGia = hienDonGia
       ? el('input', { thuocTinh: { 'data-vai-tro': 'donGia', inputmode: 'numeric', placeholder: 'Đơn giá' } })
       : null;
     if (oDonGia) {
-      const giaMacDinh = giaTri.donGia ?? bangSanPham.get(Number(giaTri.maSP))?.gia ?? 0;
+      const giaMacDinh = giaTri.donGia ?? (sanPhamBanDau ? (layGiaMacDinh ? layGiaMacDinh(sanPhamBanDau) : sanPhamBanDau.gia) : 0);
       oDonGia.value = giaMacDinh ? dinhDangSoO(giaMacDinh) : '';
     }
+    const loiDonGia = oDonGia ? el('small', { lop: 'loi-truong-so', thuocTinh: { role: 'alert', hidden: true } }) : null;
+
+    const capNhatLoiDong = (hienLoi = false) => {
+      const coSanPham = Boolean(Number(oChon.value));
+      const soLuong = docSoO(oSoLuong.value);
+      const loiSL = coSanPham && (!oSoLuong.value.trim() || !Number.isInteger(soLuong) || soLuong < 1)
+        ? 'Số lượng phải là số nguyên từ 1 trở lên.' : '';
+      loiSoLuong.textContent = loiSL;
+      loiSoLuong.hidden = !loiSL || !hienLoi;
+      oSoLuong.setAttribute('aria-invalid', String(Boolean(loiSL && hienLoi)));
+      if (oDonGia && loiDonGia) {
+        const donGia = docSoO(oDonGia.value);
+        const loiGia = coSanPham && (!oDonGia.value.trim() || !Number.isInteger(donGia) || donGia < 0)
+          ? 'Đơn giá phải là số nguyên từ 0 trở lên.' : '';
+        loiDonGia.textContent = loiGia;
+        loiDonGia.hidden = !loiGia || !hienLoi;
+        oDonGia.setAttribute('aria-invalid', String(Boolean(loiGia && hienLoi)));
+      }
+      return !loiSL && (!oDonGia || !loiDonGia || !loiDonGia.textContent);
+    };
 
     const dong = el('div', { lop: 'gio-hang-dong' }, [
       el('div', { lop: 'ten-mon' }, [
         oChon,
+        anChonSanPham ? el('span', { thuocTinh: { 'data-vai-tro': 'tenSanPham' }, vanBan: sanPhamBanDau?.tenSP ?? '' }) : null,
         el('small', { thuocTinh: { 'data-vai-tro': 'tonKho' } }),
       ]),
-      el('label', { lop: 'truong' }, [el('span', { vanBan: 'Số lượng' }), oSoLuong]),
+      el('label', { lop: 'truong' }, [el('span', { vanBan: 'Số lượng' }), oSoLuong, loiSoLuong]),
       oDonGia
-        ? el('label', { lop: 'truong cot-an-hep' }, [el('span', { vanBan: 'Đơn giá' }), oDonGia])
+        ? el('label', { lop: 'truong cot-an-hep' }, [el('span', { vanBan: 'Đơn giá' }), oDonGia, loiDonGia])
         : el('span', { lop: 'cot-an-hep' }),
       el('label', { lop: 'truong' }, [
         el('span', { vanBan: 'Thành tiền' }),
         el('span', { lop: 'o-chi-doc so', thuocTinh: { 'data-vai-tro': 'thanhTien' }, vanBan: '0 ₫' }),
       ]),
-      nutBieuTuong({
+      !anNutXoa ? nutBieuTuong({
         bieuTuong: 'xoa',
         nhan: 'Xóa dòng',
         nghe: () => {
@@ -162,16 +192,19 @@ export function taoBangMatHang(tuyChon = {}) {
           veTong();
           thayDoi();
         },
-      }),
+      }) : null,
     ]);
 
     for (const o of [oSoLuong, oDonGia]) {
       if (!o) continue;
       o.addEventListener('input', (suKien) => {
         suKien.target.value = dinhDangSoO(suKien.target.value);
+        capNhatLoiDong(true);
         capNhatDong(dong);
       });
+      o.addEventListener('blur', () => capNhatLoiDong(true));
     }
+    oChon.addEventListener('change', () => capNhatLoiDong(true));
 
     return dong;
   }
@@ -179,6 +212,25 @@ export function taoBangMatHang(tuyChon = {}) {
   /** Thêm một dòng mới vào cuối bảng. */
   function themDong(giaTri = {}) {
     vungDong.append(taoDong(giaTri));
+  }
+
+  function themSanPham(maSP) {
+    const id = Number(maSP);
+    if (!bangSanPham.has(id)) return;
+    if ([...vungDong.querySelectorAll('[data-vai-tro="maSP"]')].some((o) => Number(o.value) === id)) return;
+    const sp = bangSanPham.get(id);
+    themDong({ maSP: id, soLuong: 1, donGia: layGiaMacDinh ? layGiaMacDinh(sp) : 0 });
+    veTong();
+    thayDoi();
+  }
+
+  function xoaSanPham(maSP) {
+    const id = Number(maSP);
+    for (const dong of [...vungDong.querySelectorAll('.gio-hang-dong')]) {
+      if (Number(dong.querySelector('[data-vai-tro="maSP"]')?.value) === id) dong.remove();
+    }
+    veTong();
+    thayDoi();
   }
 
   /** Đọc danh sách mặt hàng hiện tại (bỏ các dòng chưa chọn sản phẩm). */
@@ -196,6 +248,28 @@ export function taoBangMatHang(tuyChon = {}) {
     return ketQua;
   }
 
+  function kiemTra() {
+    const dongLoi = [];
+    for (const dong of vungDong.querySelectorAll('.gio-hang-dong')) {
+      if (!Number(dong.querySelector('[data-vai-tro="maSP"]')?.value)) continue;
+      const soLuong = dong.querySelector('[data-vai-tro="soLuong"]');
+      const donGia = dong.querySelector('[data-vai-tro="donGia"]');
+      const giaTriSL = docSoO(soLuong?.value);
+      const giaTriGia = donGia ? docSoO(donGia.value) : 0;
+      const loiSL = !soLuong?.value.trim() || !Number.isInteger(giaTriSL) || giaTriSL < 1;
+      const loiGia = Boolean(donGia && (!donGia.value.trim() || !Number.isInteger(giaTriGia) || giaTriGia < 0));
+      for (const input of [soLuong, donGia].filter(Boolean)) {
+        input.dispatchEvent(new Event('blur'));
+      }
+      if (loiSL || loiGia) dongLoi.push(loiSL ? soLuong : donGia);
+    }
+    if (dongLoi.length) {
+      dongLoi[0].focus();
+      return false;
+    }
+    return true;
+  }
+
   hop.append(
     el('div', { lop: 'bang-truot' }, [
       el('div', { lop: 'gio-hang-dau' }, [
@@ -207,8 +281,11 @@ export function taoBangMatHang(tuyChon = {}) {
       ]),
     ]),
     vungDong,
-    vungTong,
-    el('div', { lop: 'nhom-nut', thuocTinh: { style: 'margin-top:10px' } }, [
+    vungTong
+  );
+
+  if (!anNutXoa) {
+    hop.append(el('div', { lop: 'nhom-nut', thuocTinh: { style: 'margin-top:10px' } }, [
       el('button', {
         lop: 'nut nut-trong nut-nho',
         kieu: 'button',
@@ -219,15 +296,15 @@ export function taoBangMatHang(tuyChon = {}) {
           thayDoi();
         },
       }),
-    ])
-  );
+    ]));
+  }
 
   if (Array.isArray(giaTriBanDau) && giaTriBanDau.length > 0) {
     for (const dong of giaTriBanDau) themDong(dong);
-  } else {
+  } else if (choPhepDongRong) {
     themDong();
   }
   veTong();
 
-  return { el: hop, layChiTiet, tongTien: tinhTongTien };
+  return { el: hop, layChiTiet, kiemTra, tongTien: tinhTongTien, themSanPham, xoaSanPham };
 }
