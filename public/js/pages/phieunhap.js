@@ -310,7 +310,6 @@ export const manHinh = {
 
       const bieuMau = el('form', { thuocTinh: { novalidate: true } }, [
         oNhaCungCap,
-        el('p', { lop: 'goi-y', vanBan: 'Phiếu mới sẽ ở trạng thái Chờ duyệt. Khi duyệt, hàng được cộng vào kho và giá bán tự điều chỉnh theo giá nhập + 10.000đ.' }),
         oNhanVien ? el('div', { lop: 'luoi-hai-cot', thuocTinh: { style: 'margin-top:12px' } }, [oNhanVien]) : null,
         el('div', { thuocTinh: { style: 'margin-top:16px' } }, [
           el('p', { lop: 'mo-chu nho-chu', thuocTinh: { style: 'margin-bottom:8px' } }, [
