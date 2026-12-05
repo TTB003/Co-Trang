@@ -570,7 +570,7 @@ export const manHinh = {
 
     const oTim = el('input', {
       kieu: 'search',
-      thuocTinh: { placeholder: 'Tìm theo nhà cung cấp hoặc mã phiếu…' },
+      thuocTinh: { placeholder: 'Tìm nhà cung cấp hoặc mã phiếu…' },
       giaTri: trangThai.q,
     });
     let henGio = null;

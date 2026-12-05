@@ -136,7 +136,7 @@ export const manHinh = {
 
       const oTim = el('input', {
         kieu: 'search',
-        thuocTinh: { placeholder: 'Tìm theo tên hoặc số điện thoại khách hàng…' },
+        thuocTinh: { placeholder: 'Tìm tên/số điện thoại…' },
         giaTri: trangThai.q,
       });
       let henGio = null;

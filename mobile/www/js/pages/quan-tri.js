@@ -472,7 +472,7 @@ function tabTaiKhoan(ctx) {
 
   const oTim = el('input', {
     kieu: 'search',
-    thuocTinh: { placeholder: 'Tìm theo tên đăng nhập, họ tên hoặc email…' },
+    thuocTinh: { placeholder: 'Tìm tài khoản, họ tên, email…' },
     giaTri: trangThai.q,
   });
   let henGio = null;

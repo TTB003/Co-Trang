@@ -362,7 +362,11 @@ export function taoTrangCrud(khaiBao) {
     if (timKiem) {
       const oTim = el('input', {
         kieu: 'search',
-        thuocTinh: { name: 'q', placeholder: 'Tìm kiếm (không cần dấu)…' },
+        thuocTinh: {
+          name: 'q',
+          placeholder: 'Tìm kiếm (không cần dấu)…',
+          'aria-label': 'Tìm kiếm, không cần nhập dấu tiếng Việt',
+        },
         giaTri: trangThai.q,
       });
       let henGio = null;

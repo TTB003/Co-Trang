@@ -50,7 +50,7 @@ export const manHinh = {
       nut({ nhan: 'Tạo phiếu và gửi thông báo', bieuTuong: 'them', chinh: true, loai: 'submit' }),
     ]);
     const danhSach = el('div', { lop: 'bang-phieu-giam-gia' });
-    const tim = el('input', { kieu: 'search', thuocTinh: { placeholder: 'Tìm theo mã, tên phiếu hoặc khách nhận' } });
+    const tim = el('input', { kieu: 'search', thuocTinh: { placeholder: 'Tìm mã/tên phiếu/khách…' } });
     const loc = el('select', {});
     for (const trangThai of ['', 'Đang áp dụng', 'Chưa dùng', 'Đã dùng', 'Hết lượt', 'Hết hạn']) loc.append(el('option', { vanBan: trangThai || 'Tất cả trạng thái', thuocTinh: { value: trangThai } }));
     const taiBang = async () => {
